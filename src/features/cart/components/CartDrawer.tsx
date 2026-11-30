@@ -167,9 +167,18 @@ export const CartDrawer = () => {
     [items, subtotal, totalDiscount, totalPrice, hasPriceOnRequest, effectiveCustomerName, paymentMethod, deliveryType],
   )
 
+  const isIOSStandalone = (): boolean => {
+    if (typeof window === 'undefined' || !window.navigator) return false
+    const isIOS = /iPad|iPhone|iPod/.test(window.navigator.platform)
+      || (navigator.userAgent.includes('Mac') && 'ontouchend' in document)
+    return isIOS && (window.navigator as { standalone?: boolean }).standalone === true
+  }
+
   const handleCheckout = async () => {
     setOrderError('')
     setOrderSaving(true)
+    const isStandalone = isIOSStandalone()
+    const waWindow = isStandalone ? null : window.open('', '_blank')
     try {
       const orderItems: OrderItem[] = items.map((item) => {
         const unitPrice = typeof item.product?.price === 'number' ? item.product.price : 0
@@ -213,10 +222,15 @@ export const CartDrawer = () => {
         deliveryType,
         orderShortCode: orderCode,
       })
-      window.open(url, '_blank', 'noopener,noreferrer')
+      if (waWindow && !waWindow.closed) {
+        waWindow.location.href = url
+      } else {
+        WhatsAppService.redirect(url)
+      }
     } catch (err) {
+      waWindow?.close()
       setOrderError(err instanceof Error ? err.message : 'Não foi possível salvar o pedido.')
-      window.open(checkoutUrl, '_blank', 'noopener,noreferrer')
+      WhatsAppService.redirect(checkoutUrl)
     } finally {
       setOrderSaving(false)
     }

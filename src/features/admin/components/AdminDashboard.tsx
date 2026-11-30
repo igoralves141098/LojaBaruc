@@ -6,6 +6,7 @@ import {
   LogOut,
   MessageCircle,
   Package,
+  Plus,
   Search,
   ShieldCheck,
   ShoppingBag,
@@ -14,8 +15,9 @@ import {
   X,
 } from 'lucide-react'
 import { AdminLoginModal } from '@/features/admin/components/AdminLoginModal'
+import { AdminProductEditor } from '@/features/admin/components/AdminProductEditor'
 import { useAdminAuth } from '@/features/admin/hooks/useAdminAuth'
-import { importProducts, isAdminCloudReady, subscribeProducts } from '@/features/admin/services/admin.service'
+import { importProducts, isAdminCloudReady, removeProduct, saveProduct, subscribeProducts } from '@/features/admin/services/admin.service'
 import { fetchLocalCatalog } from '@/features/catalog/services/product.service'
 import { getStock } from '@/features/catalog/stock'
 import type { Product } from '@/features/catalog/types/product.types'
@@ -24,7 +26,7 @@ import type { Customer } from '@/features/customers/types/customer.types'
 import { formatDateBR, formatDateTimeBR, onlyDigits, toWhatsAppLink } from '@/features/customers/utils/customer.utils'
 import { confirmOrderPayment, deleteOrder, subscribeAllOrders } from '@/features/orders/order.service'
 import type { Order } from '@/features/orders/order.types'
-import { formatCurrency } from '@/utils/formatters'
+import { formatCurrency, formatPrice } from '@/utils/formatters'
 
 interface AdminDashboardProps {
   onClose: () => void
@@ -57,6 +59,11 @@ export const AdminDashboard = ({ onClose }: AdminDashboardProps) => {
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [deletingCustomerId, setDeletingCustomerId] = useState<string | null>(null)
+  const [isProductEditorOpen, setIsProductEditorOpen] = useState(false)
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null)
+  const [savingProduct, setSavingProduct] = useState(false)
+  const [editorError, setEditorError] = useState('')
+  const [deletingProductId, setDeletingProductId] = useState<string | null>(null)
 
   const cloudReady = isAdminCloudReady()
 
@@ -97,6 +104,15 @@ export const AdminDashboard = ({ onClose }: AdminDashboardProps) => {
   }, [customers, customerSearch])
 
   const totalStock = useMemo(() => products.reduce((t, p) => t + getStock(p), 0), [products])
+
+  const filteredProducts = useMemo(() => {
+    const q = normalizeSearch(search)
+    if (!q) return products
+    return products.filter((p) => {
+      const hay = normalizeSearch(`${p.name || ''} ${p.sku || ''} ${p.category || ''} ${p.description ?? ''}`)
+      return hay.includes(q)
+    })
+  }, [products, search])
 
   const paidOrders = useMemo(() => orders.filter((o) => o.status === 'paid'), [orders])
   const pendingOrders = useMemo(() => orders.filter((o) => o.status === 'pending'), [orders])
@@ -153,6 +169,26 @@ export const AdminDashboard = ({ onClose }: AdminDashboardProps) => {
     } finally {
       setDeletingCustomerId(null)
     }
+  }
+
+  const handleSaveProduct = async (product: Product) => {
+    setSavingProduct(true); setEditorError('')
+    try {
+      await saveProduct(product)
+      setIsProductEditorOpen(false)
+    } catch (e) {
+      setEditorError(e instanceof Error ? e.message : 'Falha ao salvar produto.')
+    } finally { setSavingProduct(false) }
+  }
+
+  const handleDeleteProduct = async (productId: string, productName: string) => {
+    if (!window.confirm(`Excluir o produto "${productName || 'Sem nome'}"? Esta ação não pode ser desfeita.`)) return
+    setDeletingProductId(productId); setActionError('')
+    try {
+      await removeProduct(productId)
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Falha ao excluir produto.')
+    } finally { setDeletingProductId(null) }
   }
 
   const handleGoToStore = () => {
@@ -224,15 +260,45 @@ export const AdminDashboard = ({ onClose }: AdminDashboardProps) => {
                     <input type="search" placeholder="Buscar por nome, SKU, categoria..." value={search} onChange={(e) => setSearch(e.target.value)}
                       className="h-11 w-full rounded-xl border border-neutral-200 bg-baruc-cream pl-10 pr-3.5 text-base text-neutral-900 placeholder:text-neutral-400 focus:border-baruc-gold focus:outline-none focus:ring-2 focus:ring-baruc-gold/25" />
                   </div>
-                  <button type="button" onClick={() => void handleImport()} disabled={isImporting}
-                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-baruc-green transition-colors hover:border-baruc-gold disabled:cursor-not-allowed disabled:opacity-60">
-                    {isImporting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <DownloadCloud className="h-4 w-4" aria-hidden="true" />}
-                    Importar JSON local
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => { setEditingProduct(null); setEditorError(''); setIsProductEditorOpen(true) }}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-baruc-gold bg-baruc-green px-4 text-sm font-semibold text-baruc-gold transition-colors hover:bg-baruc-greenDark">
+                      <Plus className="h-4 w-4" aria-hidden="true" /> + Novo Produto
+                    </button>
+                    <button type="button" onClick={() => void handleImport()} disabled={isImporting}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-baruc-green transition-colors hover:border-baruc-gold disabled:cursor-not-allowed disabled:opacity-60">
+                      {isImporting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <DownloadCloud className="h-4 w-4" aria-hidden="true" />}
+                      Importar JSON local
+                    </button>
+                  </div>
+                </div>
+                {(loadError || actionError) && <AlertError message={loadError || actionError} />}
+                {importMessage && <AlertSuccess message={importMessage} />}
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {filteredProducts.length === 0 ? (
+                    <EmptyState icon={Package} title="Nenhum produto encontrado" text="Ajuste a busca ou cadastre o primeiro produto com '+ Novo Produto'." />
+                  ) : (
+                    filteredProducts.map((product) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        onEdit={(p) => { setEditingProduct(p); setEditorError(''); setIsProductEditorOpen(true) }}
+                        onDelete={(id, name) => void handleDeleteProduct(id, name)}
+                        deleting={deletingProductId === product.id}
+                      />
+                    ))
+                  )}
                 </div>
               </section>
-              {(loadError || actionError) && <AlertError message={loadError || actionError} />}
-              {importMessage && <AlertSuccess message={importMessage} />}
+              {isProductEditorOpen && (
+                <AdminProductEditor
+                  product={editingProduct}
+                  isSaving={savingProduct}
+                  error={editorError}
+                  onSave={handleSaveProduct}
+                  onCancel={() => setIsProductEditorOpen(false)}
+                />
+              )}
             </>
           )}
 
@@ -446,5 +512,51 @@ const CustomerWhatsAppButton = ({ customer }: { customer: Customer }) => {
       className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 transition-colors hover:border-emerald-400 hover:bg-emerald-100 active:scale-95">
       <MessageCircle className="h-4 w-4" aria-hidden="true" /> WhatsApp
     </a>
+  )
+}
+
+const ProductCard = ({ product, onEdit, onDelete, deleting }: {
+  product: Product
+  onEdit: (product: Product) => void
+  onDelete: (id: string, name: string) => void
+  deleting: boolean
+}) => {
+  const stock = getStock(product)
+  const price = product.price === null ? formatPrice(null) : formatCurrency(product.price)
+  return (
+    <article className="rounded-2xl border border-neutral-200 bg-white p-4 flex flex-col gap-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="line-clamp-1 font-semibold text-baruc-green">{product.name || 'Sem nome'}</p>
+          {product.sku ? <p className="text-[11px] font-mono text-neutral-400">SKU: {product.sku}</p> : null}
+          <p className="text-xs text-neutral-500">{product.category || '—'} · {stock} em estoque</p>
+        </div>
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-neutral-200 bg-baruc-cream">
+          {product.imageUrl ? (
+            <img src={product.imageUrl} alt={product.name || 'Produto'} className="h-full w-full object-cover" />
+          ) : (
+            <Package className="h-5 w-5 text-neutral-400" aria-hidden="true" />
+          )}
+        </div>
+      </div>
+      <div className="mt-auto flex items-end justify-between gap-2 pt-2">
+        <span className="text-base font-bold tabular-nums text-baruc-green">{price}</span>
+        <span className="text-xs text-neutral-500">{product.variants?.length ?? 0} variação(ões)</span>
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        <button type="button" onClick={() => onEdit(product)}
+          aria-label={`Editar ${product.name || 'Sem nome'}`}
+          className="min-h-[36px] rounded-lg border border-baruc-gold/30 bg-baruc-goldLight px-2.5 text-xs font-semibold text-baruc-green transition-colors hover:bg-baruc-green/10 active:scale-95">
+          Editar
+        </button>
+        <button type="button" onClick={() => onDelete(product.id, product.name || 'Sem nome')}
+          disabled={deleting}
+          aria-label={`Excluir ${product.name || 'Sem nome'}`}
+          className="min-h-[36px] rounded-lg border border-red-200 bg-red-50 px-2.5 text-xs font-semibold text-red-700 transition-colors hover:border-red-400 hover:bg-red-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-60">
+          {deleting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+          Excluir
+        </button>
+      </div>
+    </article>
   )
 }
