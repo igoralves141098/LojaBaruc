@@ -1,4 +1,4 @@
-import { DEFAULT_STOCK, getVariantStock } from '@/features/catalog/product-normalizer'
+import { DEFAULT_STOCK, getVariantStock, normalizeKey } from '@/features/catalog/product-normalizer'
 import type { Product, ProductColorVariant } from '@/features/catalog/types/product.types'
 
 export { getVariantStock }
@@ -11,8 +11,12 @@ export const findVariant = (
   product: Pick<Product, 'variants'>,
   colorName?: string,
 ): ProductColorVariant | undefined => {
-  if (!colorName || !product.variants || product.variants.length === 0) return undefined
-  return product.variants.find((variant) => variant.colorName === colorName)
+  if (!product.variants || product.variants.length === 0) return undefined
+  const target = normalizeKey(colorName ?? '')
+  if (!target) {
+    return product.variants.length === 1 ? product.variants[0] : undefined
+  }
+  return product.variants.find((variant) => normalizeKey(variant.colorName) === target)
 }
 
 export const getStock = (product: StockProduct): number => {
@@ -20,7 +24,7 @@ export const getStock = (product: StockProduct): number => {
     return product.variants.reduce((total, variant) => total + getVariantStock(variant), 0)
   }
   return typeof product.stock === 'number' && Number.isFinite(product.stock)
-    ? Math.max(0, product.stock)
+    ? Math.max(0, Math.floor(product.stock))
     : DEFAULT_STOCK
 }
 
@@ -30,15 +34,26 @@ export const getColorStock = (product: StockProduct, colorName?: string): number
 }
 
 export const getSizeStock = (product: StockProduct, colorName: string | undefined, size: string): number => {
+  if (!product.variants || product.variants.length === 0) return getStock(product)
   const variant = findVariant(product, colorName)
-  if (!variant) return getStock(product)
-  return variant.sizes.find((entry) => entry.size === size)?.stock ?? 0
+  if (!variant) return 0
+  const targetSize = normalizeKey(size)
+  const entry = variant.sizes.find((item) => normalizeKey(item.size) === targetSize)
+  return entry ? Math.max(0, Math.floor(entry.stock)) : 0
 }
 
 export const getStockLevel = (stock: number): StockLevel => {
   if (stock <= 0) return 'out'
   if (stock <= 3) return 'low'
   return 'available'
+}
+
+export const getAvailabilitySummary = (stock: number): { label: string; level: StockLevel } => {
+  const safeStock = Number.isFinite(stock) ? Math.max(0, Math.floor(stock)) : 0
+  if (safeStock <= 0) return { label: 'Esgotado', level: 'out' }
+  if (safeStock === 1) return { label: 'Última unidade', level: 'low' }
+  if (safeStock <= 3) return { label: `Últimas ${safeStock} unidades`, level: 'low' }
+  return { label: `${safeStock} disponíveis`, level: 'available' }
 }
 
 export const isOutOfStock = (product: StockProduct): boolean => getStock(product) <= 0
@@ -48,9 +63,5 @@ export const isLowStock = (product: StockProduct): boolean => {
   return stock > 0 && stock <= 3
 }
 
-export const getStockLabel = (product: StockProduct): string => {
-  const stock = getStock(product)
-  if (stock <= 0) return 'Esgotado'
-  if (stock <= 3) return `Últimas ${stock} ${stock === 1 ? 'unidade' : 'unidades'}`
-  return `Restam ${stock} unidades`
-}
+export const getStockLabel = (product: StockProduct): string =>
+  getAvailabilitySummary(getStock(product)).label

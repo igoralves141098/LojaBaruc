@@ -9,6 +9,7 @@ import {
   setDoc,
   Timestamp,
 } from 'firebase/firestore'
+import { normalizeKey } from '@/features/catalog/product-normalizer'
 import { db } from '@/services/firebase'
 import type { Order, OrderDeliveryMethod, OrderItem, OrderPaymentMethod } from '@/features/orders/order.types'
 
@@ -185,29 +186,40 @@ export const confirmOrderPayment = async (orderId: string): Promise<void> => {
 
       if (variants.length > 0) {
         let remaining = item.quantity
+        const targetColor = normalizeKey(item.colorName)
+        const targetSize = normalizeKey(item.size)
+        const canMatchSingleVariant = !targetColor && variants.length === 1
+
         const nextVariants = variants.map((v) => {
           if (typeof v !== 'object' || v === null) return v
           const variant = { ...(v as Record<string, unknown>) }
-          const colorName = String(variant.colorName ?? '')
-          if (colorName !== item.colorName) return variant
-          const sizes = Array.isArray(variant.sizes) ? [...variant.sizes] : []
-          const nextSizes = sizes.map((s) => {
-            if (typeof s !== 'object' || s === null) return s
-            const sizeEntry = { ...(s as Record<string, unknown>) }
-            if (String(sizeEntry.size ?? '') !== item.size) return sizeEntry
+          const colorName = normalizeKey(String(variant.colorName ?? ''))
+          if (!canMatchSingleVariant && colorName !== targetColor) return variant
+
+          // Support both array ([{ size, stock }]) and legacy map ({ P: 4, XL: 1 })
+          let sizeEntries: Array<Record<string, unknown>> = []
+          if (Array.isArray(variant.sizes)) {
+            sizeEntries = variant.sizes.map((s) =>
+              typeof s === 'object' && s !== null ? { ...(s as Record<string, unknown>) } : { size: String(s ?? ''), stock: 0 },
+            )
+          } else if (typeof variant.sizes === 'object' && variant.sizes !== null) {
+            sizeEntries = Object.entries(variant.sizes as Record<string, unknown>).map(([size, stock]) => ({
+              size,
+              stock: clampStock(stock),
+            }))
+          }
+
+          const nextSizes = sizeEntries.map((sizeEntry) => {
+            if (normalizeKey(String(sizeEntry.size ?? '')) !== targetSize) return sizeEntry
             const current = clampStock(sizeEntry.stock)
             const deducted = Math.min(current, remaining)
             remaining -= deducted
-            sizeEntry.stock = current - deducted
-            return sizeEntry
+            return { ...sizeEntry, stock: current - deducted }
           })
+
           variant.sizes = nextSizes
-          // Recalculate variant stock from sizes if they exist
           if (nextSizes.length > 0) {
-            variant.stock = nextSizes.reduce((sum, s) => {
-              const se = s as Record<string, unknown>
-              return sum + clampStock(se.stock)
-            }, 0)
+            variant.stock = nextSizes.reduce((sum, s) => sum + clampStock(s.stock), 0)
           }
           return variant
         })
@@ -220,8 +232,11 @@ export const confirmOrderPayment = async (orderId: string): Promise<void> => {
           }
           return sum + clampStock(vr.stock)
         }, 0)
+        product.inStock = (product.stock as number) > 0
       } else {
-        product.stock = clampStock(product.stock) - Math.min(clampStock(product.stock), item.quantity)
+        const currentStock = clampStock(product.stock)
+        product.stock = currentStock - Math.min(currentStock, item.quantity)
+        product.inStock = (product.stock as number) > 0
       }
 
       entry.data = product

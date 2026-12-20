@@ -1,4 +1,4 @@
-import { collection, getDocs, type DocumentData } from 'firebase/firestore'
+import { collection, getDocs, onSnapshot, type DocumentData } from 'firebase/firestore'
 import { normalizeProduct } from '@/features/catalog/product-normalizer'
 import type { Product } from '@/features/catalog/types/product.types'
 import { cloudEnabled, db } from '@/services/firebase'
@@ -109,9 +109,7 @@ const fetchRemoteProducts = async (): Promise<RemoteCatalog> => {
 export const fetchRemoteCatalog = fetchRemoteProducts
 export const fetchLocalCatalog = fetchLocalProducts
 
-export const fetchProducts = async (): Promise<Product[]> => {
-  const [localProducts, remote] = await Promise.all([fetchLocalProducts(), fetchRemoteProducts()])
-
+const mergeCatalogs = (localProducts: Product[], remote: RemoteCatalog): Product[] => {
   if (remote.total === 0) return localProducts
 
   const merged = new Map<string, Product>(localProducts.map((product) => [product.id, product]))
@@ -123,4 +121,71 @@ export const fetchProducts = async (): Promise<Product[]> => {
   }
 
   return [...merged.values()]
+}
+
+export const fetchProducts = async (): Promise<Product[]> => {
+  const [localProducts, remote] = await Promise.all([fetchLocalProducts(), fetchRemoteProducts()])
+  return mergeCatalogs(localProducts, remote)
+}
+
+export const subscribeCatalogProducts = (
+  onData: (products: Product[]) => void,
+): (() => void) => {
+  let active = true
+  let localProducts: Product[] = []
+  let latestRemote: RemoteCatalog | null = null
+  let unsubscribeSnapshot: (() => void) | null = null
+
+  const emit = () => {
+    if (!active) return
+    if (latestRemote === null) {
+      if (localProducts.length > 0) onData(localProducts)
+      return
+    }
+    onData(mergeCatalogs(localProducts, latestRemote))
+  }
+
+  void fetchLocalProducts().then((items) => {
+    if (!active) return
+    localProducts = items
+    if (!cloudEnabled || !db || latestRemote !== null) {
+      emit()
+    }
+  })
+
+  if (!cloudEnabled || !db) {
+    return () => {
+      active = false
+    }
+  }
+
+  unsubscribeSnapshot = onSnapshot(
+    collection(db, 'products'),
+    (snapshot) => {
+      const products: Product[] = []
+      const deletedIds: string[] = []
+      snapshot.forEach((docSnapshot) => {
+        const data: DocumentData = docSnapshot.data()
+        if (data.deleted === true) {
+          deletedIds.push(docSnapshot.id)
+          return
+        }
+        const product = normalizeProduct(data, docSnapshot.id)
+        if (product) products.push(withResolvedImage(product))
+      })
+      latestRemote = { products, deletedIds, total: snapshot.size }
+      emit()
+    },
+    (error) => {
+      if (import.meta.env.DEV) {
+        console.warn('[product.service] Falha na assinatura do Firestore, usando catálogo local.', error)
+      }
+      if (active) onData(localProducts)
+    },
+  )
+
+  return () => {
+    active = false
+    unsubscribeSnapshot?.()
+  }
 }

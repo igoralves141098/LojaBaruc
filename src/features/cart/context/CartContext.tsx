@@ -1,19 +1,29 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { CartContext } from '@/features/cart/context/cart-context'
 import type { CartContextType, CartItem } from '@/features/cart/types/cart.types'
-import { getStock } from '@/features/catalog/stock'
+import { normalizeKey } from '@/features/catalog/product-normalizer'
+import { findVariant, getSizeStock, getStock } from '@/features/catalog/stock'
 import type { Product } from '@/features/catalog/types/product.types'
+import { buildVariantProduct } from '@/features/catalog/variant-utils'
 
 const STORAGE_KEY = '@BarucMasculina:cart-v2'
 const MAX_QUANTITY_PER_ITEM = 99
 
+const hasVariants = (product: Product): boolean =>
+  Array.isArray(product.variants) && product.variants.length > 0
+
 const isSameLine = (item: CartItem, productId: string, size: string, color?: string): boolean =>
-  item.product.id === productId && item.selectedSize === size && (item.selectedColor ?? '') === (color ?? '')
+  item.product.id === productId &&
+  normalizeKey(item.selectedSize) === normalizeKey(size) &&
+  normalizeKey(item.selectedColor ?? '') === normalizeKey(color ?? '')
 
 const getProductTotal = (items: CartItem[], productId: string): number =>
   items
     .filter((item) => item.product?.id === productId)
     .reduce((total, item) => total + item.quantity, 0)
+
+const getLineMaxStock = (product: Product, size: string, color?: string): number =>
+  hasVariants(product) ? getSizeStock(product, color, size) : getStock(product)
 
 const clampQuantity = (quantity: number): number =>
   Math.min(MAX_QUANTITY_PER_ITEM, Math.max(1, Math.floor(quantity)))
@@ -66,8 +76,10 @@ interface CartProviderProps {
 export const CartProvider = ({ children }: CartProviderProps) => {
   const [items, setItems] = useState<CartItem[]>(readStoredCart)
   const [isOpen, setIsOpen] = useState<boolean>(false)
+  const itemsRef = useRef<CartItem[]>(items)
 
   useEffect(() => {
+    itemsRef.current = items
     writeStoredCart(items)
   }, [items])
 
@@ -82,32 +94,46 @@ export const CartProvider = ({ children }: CartProviderProps) => {
   const openCart = useCallback(() => setIsOpen(true), [])
   const closeCart = useCallback(() => setIsOpen(false), [])
 
-  const addItem = useCallback((product: Product, size: string, quantity: number = 1, color?: string) => {
-    if (!product?.id) return
-    const stock = getStock(product)
-    if (stock <= 0) return
+  const getItemQuantity = useCallback((productId: string, size: string, color?: string): number => {
+    const line = itemsRef.current.find((item) => isSameLine(item, productId, size, color))
+    return line?.quantity ?? 0
+  }, [])
 
+  const addItem = useCallback((product: Product, size: string, quantity: number = 1, color?: string): boolean => {
+    if (!product?.id) return false
     const safeQuantity = clampQuantity(quantity)
     const safeSize = size || product.sizes?.[0] || 'Único'
     const safeColor = color || undefined
+    const maxForLine = getLineMaxStock(product, safeSize, safeColor)
+    if (maxForLine <= 0) return false
 
-    setItems((current) => {
-      const currentTotal = getProductTotal(current, product.id)
-      const remaining = stock - currentTotal
-      if (remaining <= 0) return current
+    const current = itemsRef.current
+    const existing = current.find((item) => isSameLine(item, product.id, safeSize, safeColor))
+    const remaining = hasVariants(product)
+      ? maxForLine - (existing?.quantity ?? 0)
+      : maxForLine - getProductTotal(current, product.id)
 
-      const quantityToAdd = Math.min(safeQuantity, remaining)
-      const existing = current.find((item) => isSameLine(item, product.id, safeSize, safeColor))
+    if (remaining <= 0) return false
 
-      if (existing) {
-        return current.map((item) =>
+    const quantityToAdd = Math.min(safeQuantity, remaining)
+    setItems((prev) => {
+      const prevExisting = prev.find((item) => isSameLine(item, product.id, safeSize, safeColor))
+      const prevRemaining = hasVariants(product)
+        ? maxForLine - (prevExisting?.quantity ?? 0)
+        : maxForLine - getProductTotal(prev, product.id)
+      if (prevRemaining <= 0) return prev
+      const addQty = Math.min(quantityToAdd, prevRemaining)
+      if (prevExisting) {
+        return prev.map((item) =>
           isSameLine(item, product.id, safeSize, safeColor)
-            ? { ...item, product, quantity: clampQuantity(item.quantity + quantityToAdd) }
+            ? { ...item, product, quantity: clampQuantity(item.quantity + addQty) }
             : item,
         )
       }
-      return [...current, { product, selectedSize: safeSize, selectedColor: safeColor, quantity: quantityToAdd }]
+      return [...prev, { product, selectedSize: safeSize, selectedColor: safeColor, quantity: addQty }]
     })
+
+    return true
   }, [])
 
   const removeItem = useCallback((productId: string, size: string, color?: string) => {
@@ -121,17 +147,55 @@ export const CartProvider = ({ children }: CartProviderProps) => {
       const line = current.find((item) => isSameLine(item, productId, size, color))
       if (!line) return current
 
-      const stock = getStock(line.product)
-      const otherLinesTotal = current
-        .filter((item) => item.product?.id === productId && !isSameLine(item, productId, size, color))
-        .reduce((total, item) => total + item.quantity, 0)
-      const maxForLine = stock - otherLinesTotal
+      const maxForLine = hasVariants(line.product)
+        ? getSizeStock(line.product, line.selectedColor, line.selectedSize)
+        : getStock(line.product) -
+          current
+            .filter((item) => item.product?.id === productId && !isSameLine(item, productId, size, color))
+            .reduce((total, item) => total + item.quantity, 0)
+
       if (maxForLine <= 0) return current
 
       const nextQuantity = Math.min(clampQuantity(quantity), maxForLine)
       return current.map((item) =>
         isSameLine(item, productId, size, color) ? { ...item, quantity: nextQuantity } : item,
       )
+    })
+  }, [])
+
+  const syncCatalogProducts = useCallback((products: Product[]) => {
+    if (products.length === 0) return
+    const byId = new Map<string, Product>(products.map((product) => [product.id, product]))
+
+    setItems((current) => {
+      if (current.length === 0) return current
+      let changed = false
+
+      const next = current.map((item) => {
+        const fresh = byId.get(item.product.id)
+        if (!fresh) return item
+
+        const matchedVariant = findVariant(fresh, item.selectedColor)
+        const updatedProduct = buildVariantProduct(fresh, matchedVariant)
+        const maxStock = getLineMaxStock(fresh, item.selectedSize, item.selectedColor)
+        const nextQuantity = maxStock > 0 && item.quantity > maxStock ? maxStock : item.quantity
+
+        const productSignatureChanged =
+          JSON.stringify(item.product.variants ?? null) !== JSON.stringify(updatedProduct.variants ?? null) ||
+          item.product.stock !== updatedProduct.stock ||
+          item.product.price !== updatedProduct.price ||
+          item.product.name !== updatedProduct.name ||
+          item.product.imageUrl !== updatedProduct.imageUrl ||
+          item.product.category !== updatedProduct.category
+
+        if (productSignatureChanged || nextQuantity !== item.quantity) {
+          changed = true
+          return { ...item, product: updatedProduct, quantity: nextQuantity }
+        }
+        return item
+      })
+
+      return changed ? next : current
     })
   }, [])
 
@@ -173,6 +237,8 @@ export const CartProvider = ({ children }: CartProviderProps) => {
       addItem,
       removeItem,
       updateQuantity,
+      getItemQuantity,
+      syncCatalogProducts,
       clearCart,
       totalItems: totals.totalItems,
       subtotal: Math.round(totals.subtotal * 100) / 100,
@@ -180,7 +246,19 @@ export const CartProvider = ({ children }: CartProviderProps) => {
       totalPrice: Math.round(totals.totalPrice * 100) / 100,
       hasPriceOnRequest: totals.hasPriceOnRequest,
     }),
-    [items, isOpen, openCart, closeCart, addItem, removeItem, updateQuantity, clearCart, totals],
+    [
+      items,
+      isOpen,
+      openCart,
+      closeCart,
+      addItem,
+      removeItem,
+      updateQuantity,
+      getItemQuantity,
+      syncCatalogProducts,
+      clearCart,
+      totals,
+    ],
   )
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>

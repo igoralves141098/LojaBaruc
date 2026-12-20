@@ -8,7 +8,7 @@ import type {
 export const DEFAULT_STOCK = 10
 export const DEFAULT_VARIANT_COLOR = '#C5A059'
 
-const normalizeKey = (value: string): string =>
+export const normalizeKey = (value: string): string =>
   value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -61,7 +61,8 @@ const normalizeVariantSizes = (value: unknown): ProductSizeStock[] => {
   const pushSize = (size: unknown, stock: unknown): void => {
     if (typeof size !== 'string' || size.trim().length === 0) return
     const normalizedSize = size.trim()
-    if (sizes.some((entry) => entry.size === normalizedSize)) return
+    const key = normalizeKey(normalizedSize)
+    if (sizes.some((entry) => normalizeKey(entry.size) === key)) return
     sizes.push({ size: normalizedSize, stock: normalizeVariantStock(stock) })
   }
 
@@ -136,9 +137,23 @@ export const normalizeProduct = (raw: unknown, fallbackId?: string): Product | n
   const category =
     (typeof raw.category === 'string' && raw.category.trim().length > 0 ? raw.category.trim() : '') ||
     'Camisas'
-  const niche =
+  const categorySlug =
+    (typeof raw.categorySlug === 'string' && raw.categorySlug.trim().length > 0
+      ? raw.categorySlug.trim()
+      : '') || slugify(category)
+  const categoryId =
+    (typeof raw.categoryId === 'string' && raw.categoryId.trim().length > 0
+      ? raw.categoryId.trim()
+      : '') || categorySlug
+  const macroCategory =
+    (typeof raw.macroCategory === 'string' && raw.macroCategory.trim().length > 0
+      ? raw.macroCategory.trim()
+      : '') ||
     (typeof raw.niche === 'string' && raw.niche.trim().length > 0 ? raw.niche.trim() : '') ||
     deriveNiche(category)
+  const niche =
+    (typeof raw.niche === 'string' && raw.niche.trim().length > 0 ? raw.niche.trim() : '') ||
+    macroCategory
 
   const price = raw.price === null || raw.price === undefined ? null : Number(raw.price)
   const originalPrice = raw.originalPrice === undefined ? undefined : Number(raw.originalPrice)
@@ -160,11 +175,10 @@ export const normalizeProduct = (raw: unknown, fallbackId?: string): Product | n
     originalPrice:
       originalPrice !== undefined && Number.isFinite(originalPrice) ? originalPrice : undefined,
     imageUrl: typeof raw.imageUrl === 'string' ? raw.imageUrl : '',
+    categoryId,
     category,
-    categorySlug:
-      (typeof raw.categorySlug === 'string' && raw.categorySlug.trim().length > 0
-        ? raw.categorySlug.trim()
-        : '') || slugify(category),
+    categorySlug,
+    macroCategory,
     niche,
     sizes:
       variants.length > 0 && variantSizes.length > 0

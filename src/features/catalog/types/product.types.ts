@@ -1,4 +1,4 @@
-export const OFFICIAL_SIZES = ['P', 'M', 'G', 'GG'] as const
+export const SUGGESTED_SIZES = ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XL', 'XXL'] as const
 
 export interface ProductTechnicalSheet {
   fabric?: string
@@ -29,8 +29,10 @@ export interface Product {
   price: number | null
   originalPrice?: number
   imageUrl: string
+  categoryId?: string
   category: string
   categorySlug: string
+  macroCategory?: string
   niche: string
   sizes: string[]
   colors: string[]

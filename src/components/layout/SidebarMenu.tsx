@@ -164,10 +164,10 @@ export const SidebarMenu = ({
                   )}
                 </div>
                 <ul className="flex flex-col gap-1.5">
-                  {group.categories.map(({ name, count }) => {
-                    const isActive = selectedCategory === name
+                  {group.categories.map(({ id, name, count }) => {
+                    const isActive = selectedCategory === name || selectedCategory === id
                     return (
-                      <li key={name}>
+                      <li key={id}>
                         <button
                           type="button"
                           onClick={() => handleSelect(name)}

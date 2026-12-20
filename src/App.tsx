@@ -6,6 +6,7 @@ import { AdminDashboard } from '@/features/admin/components/AdminDashboard'
 import { CartDrawer } from '@/features/cart/components/CartDrawer'
 import { FloatingCartBar } from '@/features/cart/components/FloatingCartBar'
 import { CartProvider } from '@/features/cart/context/CartContext'
+import { useCart } from '@/features/cart/hooks/useCart'
 import { CustomerAuthModal } from '@/features/customers/components/CustomerAuthModal'
 import { CustomerAuthProvider } from '@/features/customers/context/CustomerAuthContext'
 import { useCustomerAuth } from '@/features/customers/hooks/useCustomerAuth'
@@ -15,26 +16,41 @@ import { CuratedShowcase } from '@/features/catalog/components/CuratedShowcase'
 import { ProductDetailModal } from '@/features/catalog/components/ProductDetailModal'
 import { ProductGrid } from '@/features/catalog/components/ProductGrid'
 import { useCatalog } from '@/features/catalog/hooks/useCatalog'
-import type { Product } from '@/features/catalog/types/product.types'
 
 const Storefront = () => {
   const {
     products,
     filteredProducts,
+    categories,
+    macroCategories,
+    mainTabs,
     nicheGroups,
     isLoading,
     searchQuery,
     setSearchQuery,
     selectedCategory,
     setSelectedCategory,
+    getProductMacroCategory,
+    resolveMacroCategory,
     isShowcaseMode,
     clearFilters,
   } = useCatalog()
 
+  const { syncCatalogProducts } = useCart()
   const { isAuthModalOpen, needsProfile, closeAuthModal } = useCustomerAuth()
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false)
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null)
   const [isAdminOpen, setIsAdminOpen] = useState<boolean>(false)
+
+  const selectedProduct = selectedProductId
+    ? products.find((item) => item.id === selectedProductId) ?? null
+    : null
+
+  useEffect(() => {
+    if (!isLoading && products.length > 0) {
+      syncCatalogProducts(products)
+    }
+  }, [isLoading, products, syncCatalogProducts])
 
   useEffect(() => {
     const syncFromHash = () => {
@@ -75,6 +91,10 @@ const Storefront = () => {
         onSearchChange={setSearchQuery}
         onOpenMenu={() => setIsMenuOpen(true)}
         onGoHome={handleGoHome}
+        macroCategories={macroCategories}
+        categoryNames={categories}
+        selectedCategory={selectedCategory}
+        onSelectCategory={setSelectedCategory}
       />
 
       <SidebarMenu
@@ -105,20 +125,27 @@ const Storefront = () => {
 
         <CatalogSearch value={searchQuery} onChange={setSearchQuery} />
 
-        <CategoryFilter selectedCategory={selectedCategory} onSelect={setSelectedCategory} />
+        <CategoryFilter
+          mainTabs={mainTabs}
+          resolveMacroCategory={resolveMacroCategory}
+          selectedCategory={selectedCategory}
+          onSelect={setSelectedCategory}
+        />
 
         {isShowcaseMode && !isLoading && products.length > 0 ? (
           <CuratedShowcase
             products={products}
+            macroCategories={macroCategories}
+            getProductMacroCategory={getProductMacroCategory}
             onSelectCategory={(category) => setSelectedCategory(category)}
-            onOpenProduct={setSelectedProduct}
+            onOpenProduct={(product) => setSelectedProductId(product.id)}
           />
         ) : (
           <ProductGrid
             products={filteredProducts}
             isLoading={isLoading}
             onClearFilters={clearFilters}
-            onProductClick={setSelectedProduct}
+            onProductClick={(product) => setSelectedProductId(product.id)}
           />
         )}
       </main>
@@ -126,7 +153,7 @@ const Storefront = () => {
       <Footer onOpenAdmin={openAdmin} />
       <FloatingCartBar />
       <CartDrawer />
-      <ProductDetailModal product={selectedProduct} onClose={() => setSelectedProduct(null)} />
+      <ProductDetailModal product={selectedProduct} onClose={() => setSelectedProductId(null)} />
       {isAdminOpen && <AdminDashboard onClose={closeAdmin} />}
       {(isAuthModalOpen || needsProfile) && (
         <CustomerAuthModal

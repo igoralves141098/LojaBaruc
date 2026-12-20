@@ -8,19 +8,26 @@ import {
 
 interface CategoryFilterProps {
   categories?: string[]
+  mainTabs?: string[]
+  resolveMacroCategory?: (value: string) => string
   selectedCategory: CategoryFilterValue
   onSelect: (category: CategoryFilterValue) => void
 }
 
-export const CategoryFilter = ({ selectedCategory, onSelect }: CategoryFilterProps) => {
-  const isSubcategorySelected = !isMainTab(selectedCategory)
-  const activeTab = isSubcategorySelected ? getMacroCategory(selectedCategory) : selectedCategory
+export const CategoryFilter = ({
+  mainTabs = [...MAIN_TABS],
+  resolveMacroCategory = getMacroCategory,
+  selectedCategory,
+  onSelect,
+}: CategoryFilterProps) => {
+  const isSubcategorySelected = !isMainTab(selectedCategory, mainTabs)
+  const activeTab = isSubcategorySelected ? resolveMacroCategory(selectedCategory) : selectedCategory
 
   return (
     <div className="flex flex-col gap-3">
       <nav aria-label="Filtrar por categoria" className="-mx-4 sm:mx-0">
         <ul className="no-scrollbar flex snap-x gap-2 overflow-x-auto px-4 py-1 sm:flex-wrap sm:px-0">
-          {MAIN_TABS.map((tab) => {
+          {mainTabs.map((tab) => {
             const isActive = tab === activeTab
             return (
               <li key={tab} className="shrink-0 snap-start">

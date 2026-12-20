@@ -2,7 +2,7 @@
 import { Loader2, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react'
 import { useCart } from '@/features/cart/hooks/useCart'
 import type { CartItem } from '@/features/cart/types/cart.types'
-import { getStock } from '@/features/catalog/stock'
+import { getSizeStock, getStock } from '@/features/catalog/stock'
 import { useCustomerAuth } from '@/features/customers/hooks/useCustomerAuth'
 import { useBodyScrollLock } from '@/hooks/useBodyScrollLock'
 import { createPendingOrder } from '@/features/orders/order.service'
@@ -100,11 +100,15 @@ const CartLine = ({ item, canIncrement, maxStock, onIncrement, onDecrement, onRe
             )}
           </div>
         </div>
-        {!canIncrement && (
-          <p className="mt-1.5 text-[11px] font-semibold text-amber-600">
+        {maxStock <= 0 ? (
+          <p className="mt-1.5 text-[11px] font-semibold text-red-700">
+            Sem estoque no momento
+          </p>
+        ) : !canIncrement ? (
+          <p className="mt-1.5 text-[11px] font-semibold text-amber-700">
             Limite de estoque atingido (máx. {maxStock} un.)
           </p>
-        )}
+        ) : null}
       </div>
     </li>
   )
@@ -312,16 +316,25 @@ export const CartDrawer = () => {
               <ul className="flex flex-col gap-3">
                   {items.map((item) => {
                     const productId = item.product?.id ?? 'unknown'
+                    const hasProductVariants =
+                      Array.isArray(item.product?.variants) && item.product.variants.length > 0
                     const productTotal = items
                       .filter((line) => line.product?.id === productId)
                       .reduce((total, line) => total + line.quantity, 0)
-                    const maxStock = item.product ? getStock(item.product) : 99
+                    const maxStock = item.product
+                      ? hasProductVariants
+                        ? getSizeStock(item.product, item.selectedColor, item.selectedSize)
+                        : getStock(item.product)
+                      : 99
+                    const canIncrement = hasProductVariants
+                      ? item.quantity < maxStock
+                      : productTotal < maxStock
 
                     return (
                       <CartLine
                         key={`${productId}-${item.selectedSize}-${item.selectedColor ?? ''}`}
                         item={item}
-                        canIncrement={productTotal < maxStock}
+                        canIncrement={canIncrement}
                         maxStock={maxStock}
                         onIncrement={() => updateQuantity(productId, item.selectedSize, item.quantity + 1, item.selectedColor)}
                         onDecrement={() => updateQuantity(productId, item.selectedSize, item.quantity - 1, item.selectedColor)}

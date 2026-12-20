@@ -4,7 +4,13 @@ import { useCart } from '@/features/cart/hooks/useCart'
 import { LOGIN_REQUIRED_FOR_CART_MESSAGE } from '@/features/customers/context/customer-context'
 import { useCustomerAuth } from '@/features/customers/hooks/useCustomerAuth'
 import { ProductColorPicker } from '@/features/catalog/components/ProductColorPicker'
-import { getStock, getVariantStock, isOutOfStock } from '@/features/catalog/stock'
+import {
+  getAvailabilitySummary,
+  getSizeStock,
+  getStock,
+  getVariantStock,
+  isOutOfStock,
+} from '@/features/catalog/stock'
 import type { Product, ProductColorVariant } from '@/features/catalog/types/product.types'
 import {
   buildVariantProduct,
@@ -22,29 +28,60 @@ interface ProductCardProps {
 const FEEDBACK_DURATION_MS = 1200
 
 const ProductCardComponent = ({ product, onOpenDetails }: ProductCardProps) => {
-  const { addItem } = useCart()
+  const { addItem, items } = useCart()
   const { user, openAuthModal } = useCustomerAuth()
   const variants = product.variants ?? []
-  const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(variants[0]?.id)
-  const [selectedSize, setSelectedSize] = useState<string>(product.sizes[0] ?? 'P')
+  const initialVariant = variants[0]
+  const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(initialVariant?.id)
+  const [selectedSize, setSelectedSize] = useState<string>(() =>
+    initialVariant
+      ? getFirstAvailableSize(initialVariant, initialVariant.sizes[0]?.size ?? product.sizes[0] ?? 'P')
+      : product.sizes[0] ?? 'P',
+  )
   const [selectedColor, setSelectedColor] = useState<string | undefined>(product.colors[0])
   const [justAdded, setJustAdded] = useState<boolean>(false)
+  const [stockWarning, setStockWarning] = useState<string>('')
   const timeoutRef = useRef<number | null>(null)
 
-  const selectedVariant = variants.find((variant) => variant.id === selectedVariantId)
+  const selectedVariant = variants.find((variant) => variant.id === selectedVariantId) ?? variants[0]
   const displayImage = selectedVariant?.imageUrl || product.imageUrl
   const selectedColorName = selectedVariant?.colorName ?? selectedColor
   const colorStock = selectedVariant ? getVariantStock(selectedVariant) : getStock(product)
   const totalStock = getStock(product)
+  const availability = getAvailabilitySummary(totalStock)
 
   const discount = calculateDiscountPercent(product.price, product.originalPrice)
   const isUnavailable = isOutOfStock(product)
   const isColorUnavailable = colorStock <= 0
-  const lowStock = colorStock > 0 && colorStock <= 3
 
   const sizeOptions = selectedVariant
     ? selectedVariant.sizes.map((entry) => ({ size: entry.size, stock: entry.stock }))
     : product.sizes.map((size) => ({ size, stock: totalStock }))
+
+  const activeSize =
+    sizeOptions.find((entry) => entry.size === selectedSize)?.size ??
+    sizeOptions.find((entry) => entry.stock > 0)?.size ??
+    sizeOptions[0]?.size ??
+    selectedSize
+
+  const selectedSizeStock = selectedVariant
+    ? getSizeStock(product, selectedColorName, activeSize)
+    : totalStock
+
+  const inCartForSelection = selectedVariant
+    ? items
+        .filter(
+          (item) =>
+            item.product.id === product.id &&
+            item.selectedSize === activeSize &&
+            (item.selectedColor ?? '') === (selectedColorName ?? ''),
+        )
+        .reduce((sum, item) => sum + item.quantity, 0)
+    : items
+        .filter((item) => item.product.id === product.id)
+        .reduce((sum, item) => sum + item.quantity, 0)
+
+  const isAtStockLimit = selectedSizeStock > 0 && inCartForSelection >= selectedSizeStock
 
   useEffect(() => {
     return () => {
@@ -55,6 +92,7 @@ const ProductCardComponent = ({ product, onOpenDetails }: ProductCardProps) => {
   const handleSelectVariant = (variant: ProductColorVariant) => {
     setSelectedVariantId(variant.id)
     setSelectedSize(getFirstAvailableSize(variant, variant.sizes[0]?.size ?? product.sizes[0] ?? 'P'))
+    setStockWarning('')
   }
 
   const handleAddToCart = () => {
@@ -62,9 +100,14 @@ const ProductCardComponent = ({ product, onOpenDetails }: ProductCardProps) => {
       openAuthModal(LOGIN_REQUIRED_FOR_CART_MESSAGE)
       return
     }
-    if (colorStock <= 0) return
+    if (colorStock <= 0 || selectedSizeStock <= 0) return
     const cartProduct = buildVariantProduct(product, selectedVariant)
-    addItem(cartProduct, selectedSize, 1, selectedColorName)
+    const added = addItem(cartProduct, activeSize, 1, selectedColorName)
+    if (!added) {
+      setStockWarning(`Limite de estoque atingido (${selectedSizeStock} un.)`)
+      return
+    }
+    setStockWarning('')
     setJustAdded(true)
     if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current)
     timeoutRef.current = window.setTimeout(() => setJustAdded(false), FEEDBACK_DURATION_MS)
@@ -148,17 +191,32 @@ const ProductCardComponent = ({ product, onOpenDetails }: ProductCardProps) => {
           )}
         </div>
 
-        {lowStock && (
-          <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600">
-            <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-            Últimas {colorStock} {colorStock === 1 ? 'unidade' : 'unidades'}
-          </p>
-        )}
+        <p
+          className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+            availability.level === 'out'
+              ? 'text-red-700'
+              : availability.level === 'low'
+                ? 'text-amber-700'
+                : 'text-baruc-green/80'
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              availability.level === 'out'
+                ? 'bg-red-500'
+                : availability.level === 'low'
+                  ? 'bg-amber-500'
+                  : 'bg-emerald-600'
+            }`}
+            aria-hidden="true"
+          />
+          {availability.label}
+        </p>
 
         {variants.length > 0 ? (
           <ProductColorPicker
             variants={variants}
-            selectedId={selectedVariantId}
+            selectedId={selectedVariant?.id}
             onSelect={handleSelectVariant}
             disabled={isUnavailable}
           />
@@ -195,11 +253,11 @@ const ProductCardComponent = ({ product, onOpenDetails }: ProductCardProps) => {
 
         <fieldset className="mt-auto" disabled={isUnavailable}>
           <legend className="mb-2 text-xs font-medium text-neutral-500">
-            Tamanho: <span className="font-semibold text-neutral-800">{selectedSize}</span>
+            Tamanho: <span className="font-semibold text-neutral-800">{activeSize}</span>
           </legend>
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={`Tamanhos de ${product.name}`}>
             {sizeOptions.map(({ size, stock: sizeStock }) => {
-              const isSelected = size === selectedSize
+              const isSelected = size === activeSize
               const isSizeUnavailable = sizeStock <= 0
               return (
                 <button
@@ -208,14 +266,17 @@ const ProductCardComponent = ({ product, onOpenDetails }: ProductCardProps) => {
                   role="radio"
                   aria-checked={isSelected}
                   disabled={isSizeUnavailable}
-                  onClick={() => setSelectedSize(size)}
+                  onClick={() => {
+                    setSelectedSize(size)
+                    setStockWarning('')
+                  }}
                   className={`inline-flex h-10 min-w-10 items-center justify-center rounded-lg border px-3 text-sm font-semibold transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through focus:outline-none focus-visible:ring-2 focus-visible:ring-baruc-gold ${
                     isSelected
                       ? 'border-baruc-green bg-baruc-green text-baruc-gold'
                       : 'border-neutral-200 bg-white text-neutral-700 hover:border-baruc-gold'
                   }`}
                 >
-                  {size}
+                  {selectedVariant ? `${size} (${sizeStock})` : size}
                 </button>
               )
             })}
@@ -224,7 +285,9 @@ const ProductCardComponent = ({ product, onOpenDetails }: ProductCardProps) => {
 
         {isUnavailable || isColorUnavailable || !hasAvailableSizeForColor ? (
           <div className="flex flex-col gap-2">
-            <p className="text-center text-xs font-bold uppercase tracking-wide text-red-700">Produto indisponível</p>
+            <p className="text-center text-xs font-bold uppercase tracking-wide text-red-700">
+              {isUnavailable ? 'Esgotado' : 'Cor esgotada'}
+            </p>
             <a
               href={WhatsAppService.generateAvailabilityUrl(unavailableForWhatsApp)}
               target="_blank"
@@ -236,28 +299,38 @@ const ProductCardComponent = ({ product, onOpenDetails }: ProductCardProps) => {
             </a>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={handleAddToCart}
-            aria-live="polite"
-            className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-4 text-sm font-semibold transition-all duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-baruc-gold focus-visible:ring-offset-2 ${
-              justAdded
-                ? 'border-baruc-gold bg-baruc-gold text-baruc-green'
-                : 'border-baruc-gold/30 bg-baruc-green text-baruc-gold hover:bg-baruc-greenDark'
-            }`}
-          >
-            {justAdded ? (
-              <>
-                <Check className="h-5 w-5" aria-hidden="true" />
-                Adicionado ao Carrinho ✓
-              </>
-            ) : (
-              <>
-                <ShoppingBag className="h-5 w-5" aria-hidden="true" />
-                Adicionar ao Carrinho
-              </>
+          <div className="flex flex-col gap-1.5">
+            {(isAtStockLimit || stockWarning) && (
+              <p className="text-center text-[11px] font-semibold text-amber-700">
+                {stockWarning || `Limite no carrinho atingido (${inCartForSelection}/${selectedSizeStock} un.)`}
+              </p>
             )}
-          </button>
+            <button
+              type="button"
+              onClick={handleAddToCart}
+              disabled={isAtStockLimit || selectedSizeStock <= 0}
+              aria-live="polite"
+              className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-4 text-sm font-semibold transition-all duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-baruc-gold focus-visible:ring-offset-2 ${
+                justAdded
+                  ? 'border-baruc-gold bg-baruc-gold text-baruc-green'
+                  : 'border-baruc-gold/30 bg-baruc-green text-baruc-gold hover:bg-baruc-greenDark'
+              }`}
+            >
+              {justAdded ? (
+                <>
+                  <Check className="h-5 w-5" aria-hidden="true" />
+                  Adicionado ao Carrinho ✓
+                </>
+              ) : isAtStockLimit ? (
+                'Estoque máximo no carrinho'
+              ) : (
+                <>
+                  <ShoppingBag className="h-5 w-5" aria-hidden="true" />
+                  Adicionar ao Carrinho
+                </>
+              )}
+            </button>
+          </div>
         )}
       </div>
     </article>

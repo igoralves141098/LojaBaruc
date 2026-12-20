@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { ArrowRight, Eye } from 'lucide-react'
 import { ProductColorPicker } from '@/features/catalog/components/ProductColorPicker'
-import { getMacroCategory, MACRO_CATEGORIES, type MacroCategory } from '@/features/catalog/hooks/useCatalog'
-import { isOutOfStock } from '@/features/catalog/stock'
+import { getMacroCategory, MACRO_CATEGORIES } from '@/features/catalog/hooks/useCatalog'
+import { getAvailabilitySummary, getStock, getVariantStock, isOutOfStock } from '@/features/catalog/stock'
 import type { Product } from '@/features/catalog/types/product.types'
 import { formatCurrency } from '@/utils/formatters'
 
 interface CuratedShowcaseProps {
   products: Product[]
-  onSelectCategory: (category: MacroCategory) => void
+  macroCategories?: string[]
+  getProductMacroCategory?: (product: Product) => string
+  onSelectCategory: (category: string) => void
   onOpenProduct: (product: Product) => void
 }
 
@@ -20,12 +22,26 @@ interface ShowcaseCardProps {
 const ShowcaseCard = ({ product, onOpen }: ShowcaseCardProps) => {
   const variants = product.variants ?? []
   const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(variants[0]?.id)
-  const selectedVariant = variants.find((variant) => variant.id === selectedVariantId)
+  const selectedVariant = variants.find((variant) => variant.id === selectedVariantId) ?? variants[0]
   const displayImage = selectedVariant?.imageUrl || product.imageUrl
-  const selectedColorStock = selectedVariant
-    ? selectedVariant.sizes.reduce((sum, s) => sum + (typeof s.stock === 'number' ? Math.max(0, s.stock) : 0), 0)
-    : null
-  const outOfStock = isOutOfStock(product) || selectedColorStock === 0
+  const totalStock = getStock(product)
+  const availability = getAvailabilitySummary(totalStock)
+  const selectedColorStock = selectedVariant ? getVariantStock(selectedVariant) : totalStock
+  const isTotalOut = totalStock <= 0
+  const outOfStock = isTotalOut || selectedColorStock <= 0
+
+  const stockToneClass =
+    availability.level === 'out'
+      ? 'text-red-700'
+      : availability.level === 'low'
+        ? 'text-amber-700'
+        : 'text-baruc-green/80'
+  const stockDotClass =
+    availability.level === 'out'
+      ? 'bg-red-500'
+      : availability.level === 'low'
+        ? 'bg-amber-500'
+        : 'bg-emerald-600'
 
   return (
     <article className="group flex flex-col overflow-hidden rounded-2xl border border-neutral-200/80 bg-white shadow-sm transition-shadow duration-300 hover:shadow-lg">
@@ -48,7 +64,7 @@ const ShowcaseCard = ({ product, onOpen }: ShowcaseCardProps) => {
         />
         {outOfStock && (
           <span className="absolute left-3 top-3 rounded-full border border-baruc-gold/50 bg-baruc-green px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-baruc-gold">
-            Produto indisponível
+            {isTotalOut ? 'Esgotado' : 'Cor esgotada'}
           </span>
         )}
       </button>
@@ -65,11 +81,16 @@ const ShowcaseCard = ({ product, onOpen }: ShowcaseCardProps) => {
         </button>
         <p className="font-bold text-neutral-900">{formatCurrency(product.price ?? 0)}</p>
 
+        <p className={`inline-flex items-center gap-1.5 text-xs font-semibold ${stockToneClass}`}>
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${stockDotClass}`} aria-hidden="true" />
+          {availability.label}
+        </p>
+
         {variants.length > 0 && (
           <div className="mt-1">
             <ProductColorPicker
               variants={variants}
-              selectedId={selectedVariantId}
+              selectedId={selectedVariant?.id}
               onSelect={(variant) => setSelectedVariantId(variant.id)}
             />
           </div>
@@ -78,7 +99,7 @@ const ShowcaseCard = ({ product, onOpen }: ShowcaseCardProps) => {
         <button
           type="button"
           onClick={onOpen}
-          className="mt-2 inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-baruc-green/20 bg-baruc-cream px-3 text-xs font-semibold text-baruc-green transition-colors hover:border-baruc-gold hover:bg-baruc-goldLight active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-baruc-gold"
+          className="mt-auto inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-baruc-green/20 bg-baruc-cream px-3 text-xs font-semibold text-baruc-green transition-colors hover:border-baruc-gold hover:bg-baruc-goldLight active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-baruc-gold"
         >
           <Eye className="h-3.5 w-3.5" aria-hidden="true" />
           Ver detalhes
@@ -88,14 +109,22 @@ const ShowcaseCard = ({ product, onOpen }: ShowcaseCardProps) => {
   )
 }
 
-export const CuratedShowcase = ({ products, onSelectCategory, onOpenProduct }: CuratedShowcaseProps) => {
-  const groups = MACRO_CATEGORIES.map((niche) => {
-    const items = products
-      .filter((product) => getMacroCategory(product.category) === niche)
-      .sort((a, b) => Number(isOutOfStock(a)) - Number(isOutOfStock(b)))
-      .slice(0, 2)
-    return { niche, items }
-  }).filter((group) => group.items.length > 0)
+export const CuratedShowcase = ({
+  products,
+  macroCategories = [...MACRO_CATEGORIES],
+  getProductMacroCategory = (product) => getMacroCategory(product.category),
+  onSelectCategory,
+  onOpenProduct,
+}: CuratedShowcaseProps) => {
+  const groups = macroCategories
+    .map((niche) => {
+      const items = products
+        .filter((product) => getProductMacroCategory(product) === niche)
+        .sort((a, b) => Number(isOutOfStock(a)) - Number(isOutOfStock(b)))
+        .slice(0, 2)
+      return { niche, items }
+    })
+    .filter((group) => group.items.length > 0)
 
   if (groups.length === 0) return null
 

@@ -4,6 +4,7 @@ import { BarucLogo } from '@/components/ui/BarucLogo'
 import { InstagramIcon } from '@/components/ui/InstagramIcon'
 import { env } from '@/config/env'
 import { useCart } from '@/features/cart/hooks/useCart'
+import { ALL_CATEGORIES, ALL_PRODUCTS_TAB, type CategoryFilterValue } from '@/features/catalog/hooks/useCatalog'
 import { CustomerAccountModal } from '@/features/customers/components/CustomerAccountModal'
 import { useCustomerAuth } from '@/features/customers/hooks/useCustomerAuth'
 import { WhatsAppService } from '@/services/whatsapp.service'
@@ -13,9 +14,22 @@ interface HeaderProps {
   onSearchChange: (query: string) => void
   onOpenMenu: () => void
   onGoHome: () => void
+  macroCategories?: string[]
+  categoryNames?: string[]
+  selectedCategory?: CategoryFilterValue
+  onSelectCategory?: (category: CategoryFilterValue) => void
 }
 
-export const Header = ({ searchQuery, onSearchChange, onOpenMenu, onGoHome }: HeaderProps) => {
+export const Header = ({
+  searchQuery,
+  onSearchChange,
+  onOpenMenu,
+  onGoHome,
+  macroCategories = [],
+  categoryNames = [],
+  selectedCategory,
+  onSelectCategory,
+}: HeaderProps) => {
   const { totalItems, openCart } = useCart()
   const { user, customer, signOut, openAuthModal } = useCustomerAuth()
   const [isAccountOpen, setIsAccountOpen] = useState<boolean>(false)
@@ -24,6 +38,10 @@ export const Header = ({ searchQuery, onSearchChange, onOpenMenu, onGoHome }: He
   const badgeLabel = totalItems > 99 ? '99+' : String(totalItems)
   const displayName = (customer?.fullName || user?.displayName || '').trim()
   const firstName = displayName.split(/\s+/)[0] ?? ''
+  const searchPlaceholder =
+    categoryNames.length > 0
+      ? `Buscar ${categoryNames.slice(0, 3).map((item) => item.toLowerCase()).join(', ')}...`
+      : 'Buscar polo, linho, short, jaqueta...'
 
   useEffect(() => {
     if (!isUserMenuOpen) return
@@ -109,7 +127,7 @@ export const Header = ({ searchQuery, onSearchChange, onOpenMenu, onGoHome }: He
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
-            placeholder="Buscar polo, linho, short, jaqueta..."
+            placeholder={searchPlaceholder}
             value={searchQuery}
             onChange={(event) => onSearchChange(event.target.value)}
             className="h-11 w-full appearance-none rounded-xl border border-baruc-gold/30 bg-baruc-greenDark/90 pl-11 pr-11 text-base text-white placeholder:text-neutral-300 transition-colors focus:border-baruc-gold focus:outline-none focus:ring-2 focus:ring-baruc-gold/25"
@@ -204,10 +222,37 @@ export const Header = ({ searchQuery, onSearchChange, onOpenMenu, onGoHome }: He
         </div>
       </div>
 
+      {onSelectCategory && macroCategories.length > 0 && (
+        <nav
+          aria-label="Categorias principais"
+          className="hidden border-t border-baruc-gold/20 bg-baruc-greenDark/70 md:block"
+        >
+          <div className="no-scrollbar mx-auto flex max-w-7xl items-center gap-1.5 overflow-x-auto px-4 py-1.5 sm:px-6 lg:px-8">
+            {[ALL_CATEGORIES, ALL_PRODUCTS_TAB, ...macroCategories].map((tab) => {
+              const isActive = selectedCategory === tab
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => onSelectCategory(tab)}
+                  aria-current={isActive ? 'true' : undefined}
+                  className={`whitespace-nowrap rounded-full px-3.5 py-1 text-xs font-semibold tracking-wide transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-baruc-gold ${
+                    isActive
+                      ? 'bg-baruc-gold text-baruc-green'
+                      : 'text-neutral-200 hover:bg-baruc-greenLight/60 hover:text-baruc-gold'
+                  }`}
+                >
+                  {tab}
+                </button>
+              )
+            })}
+          </div>
+        </nav>
+      )}
+
       {isAccountOpen && user && (
         <CustomerAccountModal onClose={() => setIsAccountOpen(false)} />
       )}
     </header>
   )
 }
-

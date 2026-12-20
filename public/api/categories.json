@@ -1,0 +1,86 @@
+[
+  {
+    "id": "camisa-basica-texturizada",
+    "name": "Camisa Basica Texturizada",
+    "macroCategory": "Camisas",
+    "order": 1
+  },
+  {
+    "id": "camisas-basica-algodao",
+    "name": "Camisas Basica Algodão",
+    "macroCategory": "Camisas",
+    "order": 2
+  },
+  {
+    "id": "camisas-gola-v",
+    "name": "Camisas Gola V",
+    "macroCategory": "Camisas",
+    "order": 3
+  },
+  {
+    "id": "camisas-linho-social",
+    "name": "Camisas Linho Social",
+    "macroCategory": "Camisas",
+    "order": 4
+  },
+  {
+    "id": "camisas-polo",
+    "name": "Camisas Polo",
+    "macroCategory": "Camisas",
+    "order": 5
+  },
+  {
+    "id": "camisas-polo-ziper",
+    "name": "Camisas Polo ziper",
+    "macroCategory": "Camisas",
+    "order": 6
+  },
+  {
+    "id": "camisas-polo-ziper-metalico",
+    "name": "Camisas Polo ziper Metalico",
+    "macroCategory": "Camisas",
+    "order": 7
+  },
+  {
+    "id": "camisas-regata",
+    "name": "Camisas Regata",
+    "macroCategory": "Camisas",
+    "order": 8
+  },
+  {
+    "id": "camisas-texturizada-brisa",
+    "name": "Camisas Texturizada Brisa",
+    "macroCategory": "Camisas",
+    "order": 9
+  },
+  {
+    "id": "short-flex",
+    "name": "Short Flex",
+    "macroCategory": "Shorts",
+    "order": 10
+  },
+  {
+    "id": "short-linho",
+    "name": "Short Linho",
+    "macroCategory": "Shorts",
+    "order": 11
+  },
+  {
+    "id": "short-sarja",
+    "name": "Short Sarja",
+    "macroCategory": "Shorts",
+    "order": 12
+  },
+  {
+    "id": "sueter",
+    "name": "Suéter",
+    "macroCategory": "Suéter",
+    "order": 13
+  },
+  {
+    "id": "jaqueta",
+    "name": "Jaqueta",
+    "macroCategory": "Jaqueta",
+    "order": 14
+  }
+]
